@@ -15,11 +15,24 @@ def reference(body: history.Observation, _actor=Depends(allow("admin"))):
         return history.record(conn, body)
 
 
+@router.patch("/reference-repairs/{ref}")
+@router.put("/reference-repairs/{ref}")
+def correct(ref: str, body: history.Correction, _actor=Depends(allow("admin"))):
+    with transaction() as conn:
+        return history.correct(conn, ref, body)
+
+
 @router.post("/repairs/{code}/forecasts", status_code=202)
 def estimate(code: str, _actor=Depends(allow("operator", "admin"))):
     with transaction() as conn:
-        repair_book.get(conn, code)
-        return enqueue(conn, "repair_date", {"code": code})
+        repair = repair_book.get(conn, code)
+        # Capture one coherent cohort now; the worker computes from this
+        # snapshot and the generation it belonged to.
+        revision = history.revision(conn, repair["kind"], lock=True)
+        sample = [dict(row) for row in history.samples(conn, repair["kind"])]
+        return enqueue(conn, "repair_date", {
+            "code": code, "revision": revision, "sample": sample,
+        })
 
 
 @router.get("/forecasts/{ident}")

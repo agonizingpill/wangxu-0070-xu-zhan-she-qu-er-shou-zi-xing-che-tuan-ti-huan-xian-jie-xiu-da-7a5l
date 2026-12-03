@@ -25,10 +25,14 @@ def reserve(conn, code, body, actor):
     repair = repair_book.get(conn, code, lock=True)
     if repair["state"] != "received":
         raise DomainError(409, "This repair already has an active commitment or is complete")
+    # Hold the cohort generation steady while validating the quote: a
+    # correction either commits before this snapshot (quote rejected) or
+    # waits for this reservation to commit, so first write wins.
     quote = forecasts.get(conn, body.quote)
     duration = quote["stats"]["duration_days"]
     if quote["repair"] != code or duration is None:
         raise DomainError(409, "Promise requires an estimable repair window from its own history")
+    forecasts.ensure_current(conn, quote, repair["kind"], lock=True)
     if body.promised_by < repair["admitted"] + timedelta(days=duration):
         raise DomainError(409, "Requested commitment is earlier than the modeled completion threshold")
     travel = availability.ride(conn, repair["ride"])
